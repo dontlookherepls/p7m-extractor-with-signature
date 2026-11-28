@@ -9,6 +9,34 @@
     let
       supportedSystems = [ "x86_64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
+
+      mkModule = isNixOS: { config, lib, pkgs, ... }:
+        let
+          cfg = config.programs.p7m-extractor;
+          pkg = self.packages.${pkgs.stdenv.hostPlatform.system}.p7m-extractor.override {
+            inherit (cfg) withSignatureVerification;
+          };
+        in
+        {
+          options.programs.p7m-extractor = {
+            enable = lib.mkEnableOption "p7m-extractor with smart-card CAdES signing";
+
+            withSignatureVerification = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = "Enable ETSI/EUTL digital signature verification via pyHanko.";
+            };
+          };
+
+          config = lib.mkIf cfg.enable (
+            if isNixOS then {
+              services.pcscd.enable = true;
+              environment.systemPackages = [ pkg ];
+            } else {
+              home.packages = [ pkg ];
+            }
+          );
+        };
     in
     {
       packages = forAllSystems (system:
@@ -32,5 +60,8 @@
           inherit (final) bit4id;
         };
       };
+
+      nixosModules.default = mkModule true;
+      homeManagerModules.default = mkModule false;
     };
 }
