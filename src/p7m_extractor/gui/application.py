@@ -12,7 +12,7 @@ from pathlib import Path
 
 from p7m_extractor import APP_ID, APP_NAME, GITHUB_REPO, PACKAGE_DIR, SLUG, __version__, _mark
 from p7m_extractor import i18n
-from p7m_extractor.app import services, updates, verify
+from p7m_extractor.app import services, sign, updates, verify
 from p7m_extractor.app.extract import extract_file, iter_p7m
 from p7m_extractor.app.settings import Settings, config_dir
 from p7m_extractor.app.windows_shell import (
@@ -624,6 +624,8 @@ def run_gui(argv, settings: Settings) -> int:
                 section.append(_("Check for updates…"), "app.check-updates")
                 menu.append_section(None, section)
             section = Gio.Menu()
+            if sign.available():
+                section.append(_("Sign a file…"), "app.sign-file")
             section.append(_("Preferences"), "app.preferences")
             menu.append_section(None, section)
             if use_adw:
@@ -647,6 +649,13 @@ def run_gui(argv, settings: Settings) -> int:
             header.pack_end(self.menu_btn)
             self.spinner = Gtk.Spinner(tooltip_text=_("Extracting…"))
             header.pack_end(self.spinner)
+            if sign.available():
+                b_sign = Gtk.Button(
+                    label=_("Sign…"),
+                    action_name="app.sign-file",
+                    tooltip_text=_("Sign a file with your smart card (.p7m)"),
+                )
+                header.pack_start(b_sign)
             if is_win:  # Windows habit: a tap on Alt opens the main menu (F10 in GTK)
                 self._alt_solo = False
                 # Key events only propagate inside the surface that receives
@@ -1115,6 +1124,127 @@ def run_gui(argv, settings: Settings) -> int:
                               for i in range(files.get_n_items())])
             self._native = None
 
+        # --- smart-card signing -------------------------------------------
+        def on_sign_file(self):
+            if has_filedialog:
+                dlg = Gtk.FileDialog(title=_("Choose a file to sign"))
+                dlg.open(self, None, self._sign_file_chosen)
+            else:
+                self._native = Gtk.FileChooserNative.new(
+                    _("Choose a file to sign"), self, Gtk.FileChooserAction.OPEN,
+                    _("Open"), _("Cancel"))
+                self._native.connect("response", self._sign_native_response)
+                self._native.show()
+
+        def _sign_file_chosen(self, dlg, res):
+            try:
+                f = dlg.open_finish(res)
+            except GLib.Error:
+                return
+            if f and f.get_path():
+                self._prompt_sign_pin(f.get_path())
+
+        def _sign_native_response(self, native, response):
+            if response == Gtk.ResponseType.ACCEPT and native.get_file():
+                path = native.get_file().get_path()
+                self._native = None
+                if path:
+                    self._prompt_sign_pin(path)
+            else:
+                self._native = None
+
+        def _prompt_sign_pin(self, input_path):
+            filename = Path(input_path).name
+            pin_entry = Gtk.PasswordEntry(
+                placeholder_text=_("Smart card PIN"),
+                show_peek_icon=True,
+            )
+            if use_adw:
+                dialog = Adw.AlertDialog(
+                    heading=_("Enter Smart Card PIN"),
+                    body=_("Sign “{name}” into a .p7m file").format(name=filename),
+                )
+                dialog.add_response("cancel", _("Cancel"))
+                dialog.add_response("sign", _("Sign"))
+                dialog.set_response_appearance("sign", Adw.ResponseAppearance.SUGGESTED)
+                dialog.set_default_response("sign")
+                dialog.set_close_response("cancel")
+                submitted = [False]
+
+                def submit_adw(pin):
+                    if submitted[0] or not pin:
+                        return
+                    submitted[0] = True
+                    self._start_signing(input_path, pin)
+
+                def on_activate(_e):
+                    pin = pin_entry.get_text()
+                    dialog.close()
+                    submit_adw(pin)
+
+                pin_entry.connect("activate", on_activate)
+                dialog.set_extra_child(pin_entry)
+
+                def on_response(_dlg, response):
+                    if response == "sign":
+                        submit_adw(pin_entry.get_text())
+
+                dialog.connect("response", on_response)
+                dialog.present(self)
+                pin_entry.grab_focus()
+            else:
+                win = Gtk.Window(transient_for=self, modal=True, resizable=False,
+                                 title=_("Enter Smart Card PIN"), default_width=380)
+                init_dialog(win)
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=SPACE_M)
+                set_margins(box, 20)
+                box.append(Gtk.Label(label=_("Sign “{name}” into a .p7m file").format(name=filename),
+                                     xalign=0.0, wrap=True))
+                box.append(pin_entry)
+                cancel = Gtk.Button(label=_("Cancel"))
+                cancel.connect("clicked", lambda _b: win.close())
+                ok = Gtk.Button(label=_("Sign"))
+                ok.add_css_class("suggested-action")
+
+                def submit(*_args):
+                    pin = pin_entry.get_text()
+                    win.close()
+                    if pin:
+                        self._start_signing(input_path, pin)
+
+                ok.connect("clicked", submit)
+                pin_entry.connect("activate", submit)
+                box.append(button_row(cancel, ok))
+                win.set_child(box)
+                win.present()
+                pin_entry.grab_focus()
+
+        def _start_signing(self, input_path, pin):
+            output_path = f"{input_path}.p7m"
+            module_path = sign.resolve_module(self.settings)
+            self.spinner.start()
+            self.summary.set_label(_("Signing…"))
+
+            def work():
+                return sign.sign_file(input_path, output_path, pin, module_path)
+
+            def done(signer_cn, error):
+                if self._pending == 0:
+                    self.spinner.stop()
+                    self.summary.set_label("")
+                if error is not None:
+                    self.show_banner(_("Signing failed: {error}").format(error=error))
+                else:
+                    out = Path(output_path)
+                    self.show_banner(
+                        _("Signed as {cn} → {name}").format(cn=signer_cn, name=out.name),
+                        _("Open folder"),
+                        lambda: self._reveal(out),
+                    )
+                return False
+
+            run_in_thread(work, done)
+
         # --- worker thread ------------------------------------------------
         def _worker(self):
             while True:
@@ -1542,6 +1672,18 @@ def run_gui(argv, settings: Settings) -> int:
                     self._switch("verify_signatures")))
                 box.append(Gtk.Frame(child=signing))
 
+                if sign.available():
+                    box.append(self._section(_("Smart Card")))
+                    card = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+                    entry = Gtk.Entry(text=settings.get("pkcs11_module"), valign=Gtk.Align.CENTER)
+                    entry.set_placeholder_text(sign.resolve_module(settings) or _("Path to .so driver"))
+                    entry.connect("changed", lambda e: settings.set("pkcs11_module", e.get_text().strip()))
+                    card.append(self._row(
+                        _("PKCS#11 library path (.so)"),
+                        _("Leave empty to use the bundled driver"),
+                        entry))
+                    box.append(Gtk.Frame(child=card))
+
                 box.append(self._section(_("File Explorer")))
                 shell = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
                 set_btn = Gtk.Button(label=_("Set…"), valign=Gtk.Align.CENTER)
@@ -1691,6 +1833,60 @@ def run_gui(argv, settings: Settings) -> int:
                              "verify_signatures"))
             page.add(group)
 
+        if sign.available():
+            group = Adw.PreferencesGroup(
+                title=_("Smart Card"),
+                description=_("Leave empty to use the bundled driver"),
+            )
+            entry = Adw.EntryRow(title=_("PKCS#11 library path (.so)"))
+            entry.set_text(settings.get("pkcs11_module"))
+
+            active_row = Adw.ActionRow(
+                title=_("Active library"),
+                subtitle=sign.resolve_module(settings) or _("Not configured"),
+                use_markup=False,
+            )
+
+            def on_path_changed(row):
+                settings.set("pkcs11_module", row.get_text().strip())
+                active_row.set_subtitle(sign.resolve_module(settings) or _("Not configured"))
+
+            entry.connect("changed", on_path_changed)
+
+            if has_filedialog:
+                browse = Gtk.Button(
+                    icon_name="document-open-symbolic",
+                    valign=Gtk.Align.CENTER,
+                    tooltip_text=_("Browse for PKCS#11 library…"),
+                )
+                browse.add_css_class("flat")
+
+                def on_browse(_btn):
+                    dlg = Gtk.FileDialog(title=_("Select PKCS#11 library (.so)"))
+                    f_so = Gtk.FileFilter()
+                    f_so.set_name(_("Shared libraries (*.so)"))
+                    f_so.add_pattern("*.so*")
+                    store = Gio.ListStore.new(Gtk.FileFilter)
+                    store.append(f_so)
+                    dlg.set_filters(store)
+
+                    def chosen(d, res):
+                        try:
+                            f = d.open_finish(res)
+                        except GLib.Error:
+                            return
+                        if f and f.get_path():
+                            entry.set_text(f.get_path())
+
+                    dlg.open(parent, None, chosen)
+
+                browse.connect("clicked", on_browse)
+                entry.add_suffix(browse)
+
+            group.add(entry)
+            group.add(active_row)
+            page.add(group)
+
         if is_win:
             group = Adw.PreferencesGroup(title=_("General"))
             group.add(switch(_("Ask to become the default app at start-up"),
@@ -1810,6 +2006,9 @@ def run_gui(argv, settings: Settings) -> int:
                          ["<Control>o"])
             self._action("open-folder", lambda _a, _p: self._win().on_pick_folder(),
                          ["<Control><Shift>o"])
+            if sign.available():
+                self._action("sign-file", lambda _a, _p: self._win().on_sign_file(),
+                             ["<Control>s"])
             self._action("preferences", lambda _a, _p: (
                 adw_preferences(self._win()) if use_adw
                 else PreferencesWindow(self._win()).present()),

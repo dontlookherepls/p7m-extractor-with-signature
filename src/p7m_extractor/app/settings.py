@@ -12,7 +12,7 @@ from . import services
 
 
 def config_dir() -> Path:
-    """Per-user configuration directory (app/services.py): %LOCALAPPDATA%\\
+    """Per-user configuration directory (app/services.py): %LOCALAPPDATA%\
     p7m-extractor on Windows, $XDG_CONFIG_HOME/p7m-extractor elsewhere
     (Flatpak points it inside the sandbox)."""
     return services.app_paths().config
@@ -29,6 +29,7 @@ class Settings:
         "ask_default_app": "true",     # Windows: offer to become the .p7m handler
         "check_updates": "true",       # Windows: look for a new release, every 4 hours at most
         "verify_signatures": "true",   # check who signed and whether the signature holds (uses the network)
+        "pkcs11_module": "",           # path to PKCS#11 .so driver (empty = use P7M_PKCS11_MODULE env var)
         # when the last check made on its own was (updates.check_stamp); a
         # date alone, as the once-a-day check wrote it, is that day's midnight
         "last_update_check": "",
