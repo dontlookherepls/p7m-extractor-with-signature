@@ -710,3 +710,83 @@ msgstr "Termina il lavoro in corso prima di installare l’aggiornamento."
 
 msgid "Release notes in English"
 msgstr "Note in inglese"
+
+# --- smart-card signing -------------------------------------------------
+
+msgid "Sign files…"
+msgstr "Firma file…"
+
+msgid "Sign…"
+msgstr "Firma…"
+
+msgid "Sign files with your smart card (.p7m)"
+msgstr "Firma i file con la smart card (.p7m)"
+
+msgid "Choose files to sign"
+msgstr "Scegli i file da firmare"
+
+msgid "Sign “{name}” into a .p7m file"
+msgstr "Firma «{name}» in un file .p7m"
+
+msgid "Sign {n} files into .p7m files"
+msgstr "Firma {n} file in file .p7m"
+
+msgid "Smart card PIN"
+msgstr "PIN della smart card"
+
+msgid "Enter Smart Card PIN"
+msgstr "Inserisci il PIN della smart card"
+
+msgid "Sign"
+msgstr "Firma"
+
+msgid "Signing…"
+msgstr "Firma in corso…"
+
+msgid "Signed → {name}"
+msgstr "Firmato → {name}"
+
+msgid "Signing skipped: the .p7m file already exists (enable Overwrite)"
+msgstr "Firma saltata: il file .p7m esiste già (attiva Sovrascrivi)"
+
+msgid "Signing skipped: the .p7m files already exist (enable Overwrite)"
+msgstr "Firma saltata: i file .p7m esistono già (attiva Sovrascrivi)"
+
+msgid "Signing failed: {error}"
+msgstr "Firma non riuscita: {error}"
+
+msgid "Signed as {cn} → {name}"
+msgstr "Firmato come {cn} → {name}"
+
+msgid "Signed {ok} of {total} files as {cn}"
+msgstr "Firmati {ok} di {total} file come {cn}"
+
+msgid "Signing failed for all selected files."
+msgstr "Firma non riuscita per tutti i file selezionati."
+
+msgid "Smart Card"
+msgstr "Smart card"
+
+msgid "Leave empty to use the bundled driver"
+msgstr "Lascia vuoto per usare il driver incluso"
+
+msgid "PKCS#11 library path (.so)"
+msgstr "Percorso libreria PKCS#11 (.so)"
+
+msgid "Active library"
+msgstr "Libreria attiva"
+
+msgid "Not configured"
+msgstr "Non configurata"
+
+msgid "Browse for PKCS#11 library…"
+msgstr "Sfoglia per selezionare la libreria PKCS#11…"
+
+msgid "Select PKCS#11 library (.so)"
+msgstr "Seleziona libreria PKCS#11 (.so)"
+
+msgid "Shared libraries (*.so)"
+msgstr "Librerie condivise (*.so)"
+
+msgid "Path to .so driver"
+msgstr "Percorso del driver .so"

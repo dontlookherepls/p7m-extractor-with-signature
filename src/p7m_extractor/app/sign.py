@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import os
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from p7m_extractor.app.settings import Settings
+
+
+@dataclass(frozen=True)
+class SignOutcome:
+    input_path: Path
+    output_path: Path | None
+    error: str | None = None  # None = signed, "exists" = skipped, else error message
 
 
 def available() -> bool:
@@ -26,9 +36,8 @@ def resolve_module(settings: Settings) -> str:
     return os.environ.get("P7M_PKCS11_MODULE", "").strip()
 
 
-def sign_file(input_path: str | Path, output_path: str | Path, pin: str, module_path: str) -> str:
-    """Sign input_path into a CAdES-BES .p7m envelope at output_path.
-    Returns the signer's Common Name (CN). Safe to run on a worker thread."""
+def _open_signer(pin: str, module_path: str):
+    """Open a PKCS#11 session once and return (session, PKCS11Signer, signer_cn)."""
     import pkcs11
     from asn1crypto import x509
     from pkcs11 import Attribute, ObjectClass, TokenFlag
@@ -72,15 +81,94 @@ def sign_file(input_path: str | Path, output_path: str | Path, pin: str, module_
             cert_id=signing_cert_id,
             use_raw_mechanism=False,
         )
+        return session, signer, signer_cn
+    except Exception:
+        session.close()
+        raise
 
-        payload = Path(input_path).read_bytes()
-        signed_cms = signer.sign_general_data(
-            payload,
-            digest_algorithm="sha256",
-            detached=False,
-            use_cades=True,
-        )
-        Path(output_path).write_bytes(signed_cms.dump())
+
+def _sign_one(signer, input_path: Path, output_path: Path) -> None:
+    payload = input_path.read_bytes()
+    signed_cms = signer.sign_general_data(
+        payload,
+        digest_algorithm="sha256",
+        detached=False,
+        use_cades=True,
+    )
+    output_path.write_bytes(signed_cms.dump())
+
+
+def sign_file(
+    input_path: str | Path,
+    output_path: str | Path,
+    pin: str,
+    module_path: str,
+    *,
+    overwrite: bool = True,
+) -> str:
+    """Sign input_path into a CAdES-BES .p7m envelope at output_path.
+    Returns the signer's Common Name (CN). Safe to run on a worker thread."""
+    src = Path(input_path)
+    dest = Path(output_path)
+    if not overwrite and dest.exists():
+        raise FileExistsError(str(dest))
+
+    session, signer, signer_cn = _open_signer(pin, module_path)
+    try:
+        _sign_one(signer, src, dest)
         return signer_cn
+    finally:
+        session.close()
+
+
+def sign_files(
+    input_paths: Sequence[str | Path],
+    pin: str,
+    module_path: str,
+    *,
+    output_dir: str | Path | None = None,
+    overwrite: bool = False,
+    cancel_event: threading.Event | None = None,
+    on_item_start: Callable[[int, Path], None] | None = None,
+    on_item_done: Callable[[int, SignOutcome], None] | None = None,
+) -> tuple[str, list[SignOutcome]]:
+    """Open one PKCS#11 session and sign all input_paths sequentially into .p7m files.
+    Returns (signer_cn, outcomes). Safe to run on a worker thread."""
+    session, signer, signer_cn = _open_signer(pin, module_path)
+    outcomes: list[SignOutcome] = []
+    out_base = Path(output_dir) if output_dir is not None else None
+
+    try:
+        for idx, raw_path in enumerate(input_paths):
+            src = Path(raw_path)
+            if cancel_event is not None and cancel_event.is_set():
+                outcome = SignOutcome(src, None, "Cancelled")
+                outcomes.append(outcome)
+                if on_item_done is not None:
+                    on_item_done(idx, outcome)
+                continue
+
+            if on_item_start is not None:
+                on_item_start(idx, src)
+
+            target_dir = out_base if out_base is not None else src.parent
+            dest = target_dir / f"{src.name}.p7m"
+
+            if not overwrite and dest.exists():
+                outcome = SignOutcome(src, None, "exists")
+            else:
+                try:
+                    _sign_one(signer, src, dest)
+                    outcome = SignOutcome(src, dest, None)
+                except Exception as exc:
+                    if dest.exists():
+                        dest.unlink(missing_ok=True)
+                    outcome = SignOutcome(src, None, str(exc))
+
+            outcomes.append(outcome)
+            if on_item_done is not None:
+                on_item_done(idx, outcome)
+
+        return signer_cn, outcomes
     finally:
         session.close()

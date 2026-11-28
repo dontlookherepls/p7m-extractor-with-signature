@@ -540,8 +540,8 @@ def run_gui(argv, settings: Settings) -> int:
                 name = name[:-4]
             return name
 
-        def start(self):
-            self.status.set_label(_("Extracting…"))
+        def start(self, label=None):
+            self.status.set_label(label or _("Extracting…"))
             self.bar.set_fraction(0.0)
             self.bar.set_visible(True)
             self.spinner.start()
@@ -568,6 +568,32 @@ def run_gui(argv, settings: Settings) -> int:
             elif err == "exists":
                 icon_name, cls = "action-unavailable-symbolic", "dim-label"
                 text, outcome = _("Extraction skipped: the extracted file already exists (enable Overwrite)"), 1
+            else:
+                icon_name, cls = "dialog-error-symbolic", "error"
+                text, outcome = _("Error: {error}").format(error=err), 2
+            self.icon.set_from_icon_name(icon_name)
+            self.icon.remove_css_class("dim-label")
+            if cls:
+                self.icon.add_css_class(cls)
+            self.stack.set_visible_child_name("icon")
+            self.status.set_label(text)
+            return outcome
+
+        def finish_sign(self, dest, err):
+            """Show the signing outcome; return counter index (0 ok, 1 skipped, 2 error)."""
+            self.spinner.stop()
+            self.bar.set_visible(False)
+            if err is None:
+                icon_name, cls = "object-select-symbolic", None
+                text, outcome = _("Signed → {name}").format(name=dest.name), 0
+                self.dest = dest.absolute()
+                self.set_activatable(True)
+                self.set_tooltip_text(str(self.dest))
+                self.open_btn.set_visible(True)
+                self.open_btn.connect("clicked", lambda _b: self._on_reveal(self.dest))
+            elif err == "exists":
+                icon_name, cls = "action-unavailable-symbolic", "dim-label"
+                text, outcome = _("Signing skipped: the .p7m file already exists (enable Overwrite)"), 1
             else:
                 icon_name, cls = "dialog-error-symbolic", "error"
                 text, outcome = _("Error: {error}").format(error=err), 2
@@ -625,7 +651,7 @@ def run_gui(argv, settings: Settings) -> int:
                 menu.append_section(None, section)
             section = Gio.Menu()
             if sign.available():
-                section.append(_("Sign a file…"), "app.sign-file")
+                section.append(_("Sign files…"), "app.sign-file")
             section.append(_("Preferences"), "app.preferences")
             menu.append_section(None, section)
             if use_adw:
@@ -653,7 +679,7 @@ def run_gui(argv, settings: Settings) -> int:
                 b_sign = Gtk.Button(
                     label=_("Sign…"),
                     action_name="app.sign-file",
-                    tooltip_text=_("Sign a file with your smart card (.p7m)"),
+                    tooltip_text=_("Sign files with your smart card (.p7m)"),
                 )
                 header.pack_start(b_sign)
             if is_win:  # Windows habit: a tap on Alt opens the main menu (F10 in GTK)
@@ -1127,34 +1153,55 @@ def run_gui(argv, settings: Settings) -> int:
         # --- smart-card signing -------------------------------------------
         def on_sign_file(self):
             if has_filedialog:
-                dlg = Gtk.FileDialog(title=_("Choose a file to sign"))
-                dlg.open(self, None, self._sign_file_chosen)
+                dlg = Gtk.FileDialog(title=_("Choose files to sign"))
+                dlg.open_multiple(self, None, self._sign_files_chosen)
             else:
                 self._native = Gtk.FileChooserNative.new(
-                    _("Choose a file to sign"), self, Gtk.FileChooserAction.OPEN,
+                    _("Choose files to sign"), self, Gtk.FileChooserAction.OPEN,
                     _("Open"), _("Cancel"))
+                self._native.set_select_multiple(True)
                 self._native.connect("response", self._sign_native_response)
                 self._native.show()
 
-        def _sign_file_chosen(self, dlg, res):
+        def _sign_files_chosen(self, dlg, res):
             try:
-                f = dlg.open_finish(res)
+                files = dlg.open_multiple_finish(res)
             except GLib.Error:
                 return
-            if f and f.get_path():
-                self._prompt_sign_pin(f.get_path())
+            paths = [
+                files.get_item(i).get_path()
+                for i in range(files.get_n_items())
+                if files.get_item(i).get_path()
+            ]
+            paths = list(dict.fromkeys(host_paths(paths)))
+            if paths:
+                self._prompt_sign_pin(paths)
 
         def _sign_native_response(self, native, response):
-            if response == Gtk.ResponseType.ACCEPT and native.get_file():
-                path = native.get_file().get_path()
+            if response == Gtk.ResponseType.ACCEPT:
+                files = native.get_files()
+                paths = [
+                    files.get_item(i).get_path()
+                    for i in range(files.get_n_items())
+                    if files.get_item(i).get_path()
+                ]
                 self._native = None
-                if path:
-                    self._prompt_sign_pin(path)
+                paths = list(dict.fromkeys(host_paths(paths)))
+                if paths:
+                    self._prompt_sign_pin(paths)
             else:
                 self._native = None
 
-        def _prompt_sign_pin(self, input_path):
-            filename = Path(input_path).name
+        def _prompt_sign_pin(self, input_paths):
+            if len(input_paths) == 1:
+                prompt_body = _("Sign “{name}” into a .p7m file").format(
+                    name=Path(input_paths[0]).name
+                )
+            else:
+                prompt_body = _("Sign {n} files into .p7m files").format(
+                    n=len(input_paths)
+                )
+
             pin_entry = Gtk.PasswordEntry(
                 placeholder_text=_("Smart card PIN"),
                 show_peek_icon=True,
@@ -1162,7 +1209,7 @@ def run_gui(argv, settings: Settings) -> int:
             if use_adw:
                 dialog = Adw.AlertDialog(
                     heading=_("Enter Smart Card PIN"),
-                    body=_("Sign “{name}” into a .p7m file").format(name=filename),
+                    body=prompt_body,
                 )
                 dialog.add_response("cancel", _("Cancel"))
                 dialog.add_response("sign", _("Sign"))
@@ -1175,7 +1222,7 @@ def run_gui(argv, settings: Settings) -> int:
                     if submitted[0] or not pin:
                         return
                     submitted[0] = True
-                    self._start_signing(input_path, pin)
+                    self._start_signing(input_paths, pin)
 
                 def on_activate(_e):
                     pin = pin_entry.get_text()
@@ -1198,8 +1245,7 @@ def run_gui(argv, settings: Settings) -> int:
                 init_dialog(win)
                 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=SPACE_M)
                 set_margins(box, 20)
-                box.append(Gtk.Label(label=_("Sign “{name}” into a .p7m file").format(name=filename),
-                                     xalign=0.0, wrap=True))
+                box.append(Gtk.Label(label=prompt_body, xalign=0.0, wrap=True))
                 box.append(pin_entry)
                 cancel = Gtk.Button(label=_("Cancel"))
                 cancel.connect("clicked", lambda _b: win.close())
@@ -1210,7 +1256,7 @@ def run_gui(argv, settings: Settings) -> int:
                     pin = pin_entry.get_text()
                     win.close()
                     if pin:
-                        self._start_signing(input_path, pin)
+                        self._start_signing(input_paths, pin)
 
                 ok.connect("clicked", submit)
                 pin_entry.connect("activate", submit)
@@ -1219,31 +1265,87 @@ def run_gui(argv, settings: Settings) -> int:
                 win.present()
                 pin_entry.grab_focus()
 
-        def _start_signing(self, input_path, pin):
-            output_path = f"{input_path}.p7m"
+        def _start_signing(self, input_paths, pin):
             module_path = sign.resolve_module(self.settings)
+            overwrite = self._overwrite
+            paths = [Path(p) for p in input_paths]
+            keys = [next(self._seq) for _p in paths]
+
+            for key, src in zip(keys, paths, strict=True):
+                row = ResultRow(src, self._reveal, checks_signature=False)
+                self._rows[key] = row
+                self.listbox.append(row)
+            if use_adw and paths:
+                self.list_stack.set_visible_child_name("list")
+
+            self._pending += 1
             self.spinner.start()
             self.summary.set_label(_("Signing…"))
 
-            def work():
-                return sign.sign_file(input_path, output_path, pin, module_path)
+            def on_item_start(idx, _src):
+                GLib.idle_add(self._row_call, keys[idx], "start", _("Signing…"))
 
-            def done(signer_cn, error):
+            def on_item_done(idx, outcome):
+                GLib.idle_add(self._sign_row_done, keys[idx], outcome.output_path, outcome.error)
+
+            def work():
+                return sign.sign_files(
+                    paths,
+                    pin,
+                    module_path,
+                    overwrite=overwrite,
+                    on_item_start=on_item_start,
+                    on_item_done=on_item_done,
+                )
+
+            def done(result, error):
+                self._pending = max(0, self._pending - 1)
                 if self._pending == 0:
                     self.spinner.stop()
                     self.summary.set_label("")
+
                 if error is not None:
+                    for key in keys:
+                        self._sign_row_done(key, None, str(error))
                     self.show_banner(_("Signing failed: {error}").format(error=error))
-                else:
-                    out = Path(output_path)
+                    return False
+
+                signer_cn, outcomes = result
+                ok_items = [o for o in outcomes if o.error is None and o.output_path is not None]
+                skipped = sum(1 for o in outcomes if o.error == "exists")
+                failed = sum(1 for o in outcomes if o.error not in (None, "exists"))
+
+                if len(outcomes) == 1 and len(ok_items) == 1:
+                    out = ok_items[0].output_path
                     self.show_banner(
                         _("Signed as {cn} → {name}").format(cn=signer_cn, name=out.name),
                         _("Open folder"),
                         lambda: self._reveal(out),
                     )
+                elif ok_items:
+                    first_out = ok_items[0].output_path
+                    self.show_banner(
+                        _("Signed {ok} of {total} files as {cn}").format(
+                            ok=len(ok_items), total=len(outcomes), cn=signer_cn
+                        ),
+                        _("Open folder"),
+                        lambda: self._reveal(first_out),
+                    )
+                elif skipped and not failed:
+                    self.show_banner(
+                        _("Signing skipped: the .p7m files already exist (enable Overwrite)")
+                    )
+                else:
+                    self.show_banner(_("Signing failed for all selected files."))
                 return False
 
             run_in_thread(work, done)
+
+        def _sign_row_done(self, key, dest, err):
+            row = self._rows.pop(key, None)
+            if row is not None:
+                row.finish_sign(dest, err)
+            return False
 
         # --- worker thread ------------------------------------------------
         def _worker(self):
