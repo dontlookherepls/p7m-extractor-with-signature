@@ -40,8 +40,8 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual((project.repo, project.slug, project.exe_name, project.version, project.public_key),
                          (GITHUB_REPO, SLUG, EXE_NAME, __version__, PUBLIC_KEY))
         self.assertEqual(project.latest_release_api,
-                         "https://api.github.com/repos/daniel-g-carrasco/p7m-extractor/releases/latest")
-        self.assertEqual(project.downloads, "https://github.com/daniel-g-carrasco/p7m-extractor/releases/download/")
+                         "https://api.github.com/repos/dontlookherepls/p7m-extractor-with-signature/releases/latest")
+        self.assertEqual(project.downloads, "https://github.com/dontlookherepls/p7m-extractor-with-signature/releases/download/")
 
     def test_the_installer_is_known_by_the_name_the_release_gives_it(self):
         project = services.project()
