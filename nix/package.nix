@@ -7,6 +7,7 @@
   gtk4,
   libadwaita,
   librsvg,
+  poppler_gi,
   gettext,
   withSignatureVerification ? true,
   bit4id ? callPackage ./bit4id.nix { },
@@ -32,12 +33,14 @@ python3Packages.buildPythonApplication {
     gtk4
     libadwaita
     librsvg
+    poppler_gi
   ];
 
   propagatedBuildInputs =
     with python3Packages;
     [
       pygobject3
+      pycairo
       pyhanko
       python-pkcs11
       asn1crypto

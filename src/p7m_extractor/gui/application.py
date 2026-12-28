@@ -28,6 +28,7 @@ from p7m_extractor.core import verdict
 from p7m_extractor.data.cms import BerError
 from p7m_extractor.i18n import _
 
+from . import pdf_preview
 from .style_values import (
     SIZE_DROP_AREA_PADDING, SIZE_RESULT_ROW_GAP, SIZE_UPDATE_CONTENT, SIZE_UPDATE_HEIGHT, SIZE_UPDATE_WIDTH, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
 )
@@ -480,10 +481,11 @@ def run_gui(argv, settings: Settings) -> int:
     class ResultRow(Gtk.ListBoxRow):
         """One file in the results list: queued → extracting → outcome."""
 
-        def __init__(self, src, on_reveal, checks_signature=False):
+        def __init__(self, src, on_reveal, checks_signature=False, on_preview=None):
             super().__init__(activatable=False)  # activatable once extracted
             self.src = src
             self._on_reveal = on_reveal
+            self._on_preview = on_preview
             self.dest = None
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=SIZE_RESULT_ROW_GAP)
             set_margins(box, top=6, bottom=6, start=10, end=10)
@@ -519,11 +521,20 @@ def run_gui(argv, settings: Settings) -> int:
                 self.sign_btn.set_icon_name("content-loading-symbolic")
                 self.sign_btn.set_sensitive(False)
                 self.sign_btn.set_visible(True)
+            self.preview_btn = Gtk.Button(icon_name="document-print-preview-symbolic",
+                                          valign=Gtk.Align.CENTER,
+                                          visible=bool(on_preview and pdf_preview.is_pdf_path(src)),
+                                          tooltip_text=_("Preview PDF"))
+            self.preview_btn.add_css_class("flat")
+            if on_preview is not None:
+                self.preview_btn.connect(
+                    "clicked", lambda _b: self._on_preview(self.dest or self.src)
+                )
             self.open_btn = Gtk.Button(icon_name="folder-open-symbolic",
                                        valign=Gtk.Align.CENTER, visible=False,
                                        tooltip_text=_("Open folder"))
             self.open_btn.add_css_class("flat")
-            for w in (self.stack, texts, self.sign_btn, self.open_btn):
+            for w in (self.stack, texts, self.sign_btn, self.preview_btn, self.open_btn):
                 box.append(w)
             self.set_child(box)
 
@@ -584,6 +595,8 @@ def run_gui(argv, settings: Settings) -> int:
                 self.dest = dest.absolute()
                 self.set_activatable(True)  # double-click / Enter opens the document
                 self.set_tooltip_text(str(self.dest))
+                if self._on_preview and pdf_preview.is_pdf_path(self.dest):
+                    self.preview_btn.set_visible(True)
                 self.open_btn.set_visible(True)
                 self.open_btn.connect("clicked", lambda _b: self._on_reveal(self.dest))
             elif err == "exists":
@@ -610,6 +623,8 @@ def run_gui(argv, settings: Settings) -> int:
                 self.dest = dest.absolute()
                 self.set_activatable(True)
                 self.set_tooltip_text(str(self.dest))
+                if self._on_preview and pdf_preview.is_pdf_path(self.dest):
+                    self.preview_btn.set_visible(True)
                 self.open_btn.set_visible(True)
                 self.open_btn.connect("clicked", lambda _b: self._on_reveal(self.dest))
             elif err == "exists":
@@ -1303,7 +1318,7 @@ def run_gui(argv, settings: Settings) -> int:
             keys = [next(self._seq) for _p in paths]
 
             for key, src in zip(keys, paths, strict=True):
-                row = ResultRow(src, self._reveal, checks_signature=False)
+                row = ResultRow(src, self._reveal, checks_signature=False, on_preview=self._preview)
                 self._rows[key] = row
                 self.listbox.append(row)
             if use_adw and paths:
@@ -1433,7 +1448,8 @@ def run_gui(argv, settings: Settings) -> int:
             return False
 
         def _row_add(self, key, src):
-            row = ResultRow(src, self._reveal, checks_signature=self._checks_signatures())
+            row = ResultRow(src, self._reveal, checks_signature=self._checks_signatures(),
+                            on_preview=self._preview)
             self._rows[key] = row
             self.listbox.append(row)
             if use_adw:  # first row: swap the empty state for the card
@@ -1477,6 +1493,25 @@ def run_gui(argv, settings: Settings) -> int:
         def _set_summary(self, text):
             self.summary.set_label(text)
             return False
+
+        def _preview(self, path):
+            """Open the built-in Poppler PDF previewer for `path`."""
+            try:
+                pdf_preview.open_preview(
+                    self,
+                    Path(path),
+                    lambda p: open_path(
+                        p,
+                        self,
+                        lambda msg: self.show_banner(
+                            _("Could not open {path}: {error}").format(path=p, error=msg)
+                        ),
+                    ),
+                )
+            except Exception as err:
+                self.show_banner(
+                    _("Could not preview {name}: {error}").format(name=Path(path).name, error=err)
+                )
 
         def _reveal(self, dest):
             """Show the extracted file in the platform file manager.
