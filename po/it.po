@@ -790,3 +790,6 @@ msgstr "Librerie condivise (*.so)"
 
 msgid "Path to .so driver"
 msgstr "Percorso del driver .so"
+
+msgid "Could not open {path}: {error}"
+msgstr "Impossibile aprire {path}: {error}"
