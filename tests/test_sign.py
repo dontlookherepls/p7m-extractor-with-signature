@@ -156,6 +156,18 @@ class SignTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "expired or not yet valid"):
                 sign._pick_signing_cert(session, now=now)
 
+    def test_empty_exception_message_uses_type_name(self):
+        class PinIncorrect(Exception):
+            pass
+
+        session = _FakeSession()
+        signer = _FakeSigner(error=PinIncorrect())
+        with mock.patch.object(sign, "_open_signer", return_value=(session, signer, "Alice")):
+            _cn, outcomes = sign.sign_files([self.src], "1234", "/fake.so", overwrite=True)
+
+        self.assertEqual(outcomes[0].error, "PinIncorrect")
+        self.assertEqual(sign.format_error(RuntimeError("boom")), "boom")
+
 
 if __name__ == "__main__":
     unittest.main()

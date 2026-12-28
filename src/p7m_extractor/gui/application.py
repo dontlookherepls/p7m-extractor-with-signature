@@ -1336,9 +1336,10 @@ def run_gui(argv, settings: Settings) -> int:
                     self.summary.set_label("")
 
                 if error is not None:
+                    message = sign.format_error(error)
                     for key in keys:
-                        self._sign_row_done(key, None, str(error))
-                    self.show_banner(_("Signing failed: {error}").format(error=error))
+                        self._sign_row_done(key, None, message)
+                    self.show_banner(_("Signing failed: {error}").format(error=message))
                     return False
 
                 signer_cn, outcomes = result
