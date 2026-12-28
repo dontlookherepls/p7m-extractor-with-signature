@@ -56,6 +56,12 @@ def available() -> bool:
     return _module_exists("pkcs11") and _module_exists("pyhanko.sign.pkcs11")
 
 
+def format_error(exc: BaseException) -> str:
+    """Return a non-empty error string (python-pkcs11 errors often have empty str())."""
+    text = str(exc).strip()
+    return text if text else type(exc).__name__
+
+
 def resolve_module(settings: Settings) -> str:
     """Return the configured PKCS#11 .so path, falling back to P7M_PKCS11_MODULE."""
     configured = settings.get("pkcs11_module").strip()
@@ -225,7 +231,7 @@ def sign_files(
                     _sign_one(signer, src, dest)
                     outcome = SignOutcome(src, dest, None)
                 except Exception as exc:
-                    outcome = SignOutcome(src, None, str(exc))
+                    outcome = SignOutcome(src, None, format_error(exc))
 
             outcomes.append(outcome)
             if on_item_done is not None:
