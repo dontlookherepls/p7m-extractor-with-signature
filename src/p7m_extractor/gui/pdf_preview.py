@@ -48,6 +48,9 @@ def open_preview(parent, path: Path, on_open_external, title: str | None = None)
     import cairo
     import gi
 
+    if not hasattr(cairo, "Context"):
+        raise ImportError("pycairo is required")
+
     gi.require_version("Poppler", "0.18")
     from gi.repository import Gdk, GLib, Gtk, Poppler
 
@@ -157,9 +160,6 @@ def open_preview(parent, path: Path, on_open_external, title: str | None = None)
 
     key_ctrl.connect("key-pressed", _on_key)
     win.add_controller(key_ctrl)
-
-    # Touch pycairo so missing bindings surface immediately with a clean ImportError
-    _ = cairo.Context
 
     scroller = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
     scroller.set_child(pages_box)
