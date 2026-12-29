@@ -7,6 +7,7 @@ so app startup time stays unaffected.
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 from p7m_extractor.data.cms import BerError, decode_container, extract_econtent
@@ -41,6 +42,26 @@ def load_pdf_bytes(path: Path) -> bytes:
             except BerError:
                 return content
     return data
+
+
+def _pdf_name(path: Path) -> str:
+    """Strip trailing .p7m extensions so the temporary file is a plain .pdf."""
+    name = path.name
+    while name.lower().endswith(".p7m") and len(name) > 4:
+        name = name[:-4]
+    if not name.lower().endswith(".pdf"):
+        name += ".pdf"
+    return name
+
+
+def _external_path(path: Path, pdf_bytes: bytes) -> Path:
+    """Return a plain .pdf path suitable for handing to an external viewer."""
+    if not path.name.lower().endswith(".p7m"):
+        return path
+    tmpdir = Path(tempfile.mkdtemp(prefix="p7m-preview-"))
+    target = tmpdir / _pdf_name(path)
+    target.write_bytes(pdf_bytes)
+    return target
 
 
 def open_preview(parent, path: Path, on_open_external, title: str | None = None) -> None:
@@ -92,7 +113,14 @@ def open_preview(parent, path: Path, on_open_external, title: str | None = None)
         icon_name="external-link-symbolic",
         tooltip_text=_("Open externally"),
     )
-    external_btn.connect("clicked", lambda _b: on_open_external(path))
+    external_target: list[Path | None] = [None]
+
+    def _on_external_clicked(_btn):
+        if external_target[0] is None:
+            external_target[0] = _external_path(path, pdf_bytes)
+        on_open_external(external_target[0])
+
+    external_btn.connect("clicked", _on_external_clicked)
 
     header.pack_end(external_btn)
     header.pack_end(zoom_box)
